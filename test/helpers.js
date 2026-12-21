@@ -2,9 +2,10 @@ import { openDb, migrate } from '../server/db.js';
 import { createApp } from '../server/app.js';
 import { createMailer } from '../server/lib/mailer.js';
 
-// Starts the API on a random port with a fresh in-memory database.
-export async function startTestServer({ clock } = {}) {
-  const db = openDb(':memory:');
+// Starts the API on a random port. Pass an existing `db` to run two servers
+// against the same database, which is what production does across Lambda
+// instances. `clock` pins the server's idea of "now".
+export async function startTestServer({ clock, db = openDb(':memory:') } = {}) {
   migrate(db);
   const app = createApp({ db, mailer: createMailer(db, { delayMs: 5 }), clock });
   const server = await new Promise((resolve) => {
@@ -32,4 +33,26 @@ export function addUser(db, { id, role, team }) {
     role,
     team,
   );
+}
+
+let nextLeadId = 1;
+
+// Inserts a lead straight into the database, so a test can control created_at
+// and skip the API. `createdAt` is any Date; it is stored the way the schema
+// stores it (UTC, ISO 8601).
+export function addLead(db, { name = `Lead ${nextLeadId}`, email, team = 'sales', ownerId = null, createdAt = new Date(), submissionId = null } = {}) {
+  const id = nextLeadId++;
+  db.prepare(
+    'INSERT INTO leads (id, name, email, message, team, owner_id, submission_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+  ).run(
+    id,
+    name,
+    email ?? `lead${id}@mail.example`,
+    'Hi',
+    team,
+    ownerId,
+    submissionId,
+    createdAt.toISOString(),
+  );
+  return id;
 }
