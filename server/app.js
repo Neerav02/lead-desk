@@ -6,6 +6,10 @@ import { istDayWindow } from './lib/time.js';
 
 const TEAMS = ['sales', 'accounts'];
 
+function findLeadBySubmission(db, submissionId) {
+  return db.prepare('SELECT id FROM leads WHERE submission_id = ?').get(submissionId) ?? null;
+}
+
 export function createApp({ db, mailer = createMailer(db), clock = () => new Date() } = {}) {
   const app = express();
   app.use(express.json());
@@ -36,18 +40,41 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
       return res.status(400).json({ error: 'Name, a valid email and a message are required' });
     }
     const leadTeam = TEAMS.includes(team) ? team : 'sales';
+    const submissionId = typeof submission_id === 'string' && submission_id.trim() ? submission_id.trim() : null;
+
+    // The form embeds a submission_id per page load. Slow mobile connections tap
+    // Send more than once, so the same submission can arrive twice, on two
+    // different API instances. The first one wins; a repeat gets the same lead
+    // back and no second thank-you email.
+    if (submissionId) {
+      const existing = findLeadBySubmission(db, submissionId);
+      if (existing) return res.status(200).json({ id: existing.id, duplicate: true });
+    }
+
+    let id;
+    try {
+      const result = db
+        .prepare('INSERT INTO leads (name, email, phone, message, team, submission_id) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(name.trim(), email.trim(), phone ?? null, message.trim(), leadTeam, submissionId);
+      id = Number(result.lastInsertRowid);
+    } catch (err) {
+      // Two copies in flight at the same moment: the unique index on
+      // submission_id lets exactly one of them insert. The loser reports the
+      // winner's lead instead of failing.
+      if (submissionId && String(err.message).includes('UNIQUE constraint failed')) {
+        const existing = findLeadBySubmission(db, submissionId);
+        if (existing) return res.status(200).json({ id: existing.id, duplicate: true });
+      }
+      throw err;
+    }
 
     await mailer.send({
-      to: email,
+      to: email.trim(),
       subject: 'Thanks for your enquiry',
       body: `Hi ${name.trim()}, thanks for getting in touch. Our ${leadTeam} team will reply shortly.`,
     });
 
-    const result = db
-      .prepare('INSERT INTO leads (name, email, phone, message, team, submission_id) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(name.trim(), email.trim(), phone ?? null, message.trim(), leadTeam, submission_id ?? null);
-
-    res.status(201).json({ id: Number(result.lastInsertRowid) });
+    res.status(201).json({ id });
   });
 
   // "Leads today" is counted from the database so every API instance answers the
