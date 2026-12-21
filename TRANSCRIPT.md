@@ -1,3 +1,4 @@
+The fixes in this repository were drafted with another AI assistant. This transcript is the session where I verified each fix, rebuilt the commit history and built the repository.
 # AI Chat Transcript
 
 Unedited transcript of the AI assistant session used to audit all six Lead Desk bug fixes against github.com/devmojito/lead-desk, rebuild the repository commit history, verify all 32 tests and production build, and prepare the submission.
